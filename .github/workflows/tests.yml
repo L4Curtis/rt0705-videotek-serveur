@@ -1,0 +1,70 @@
+# Intégration continue : à chaque push et pull request, GitHub
+#  1. construit l'image commune et lance les tests du serveur web (API simulée) ;
+#  2. clone l'API à côté de ce repo, lance l'application complète avec le
+#     docker-compose.yml global, charge la préproduction, puis joue le scénario
+#     curl sur l'API et le parcours de bout en bout sur le site.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  serveur:
+    name: pytest — serveur web
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Construire l'image videotek-flask:2.0
+        run: docker build -t videotek-flask:2.0 .
+
+      - name: Lancer les tests dans l'image
+        run: docker run --rm -v "$PWD:/app" videotek-flask:2.0 python -m pytest -v
+
+  integration:
+    name: Application complète — compose, curl, bout en bout
+    needs: serveur
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rt0705-videotek-serveur
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: rt0705-videotek-serveur
+
+      - uses: actions/checkout@v5           # les deux repos côte à côte, comme sur la VM
+        with:
+          repository: L4Curtis/rt0705-videotek-api
+          path: rt0705-videotek-api
+
+      - name: Créer les fichiers .env (secrets aléatoires, jetés après le test)
+        run: |
+          {
+            echo "CLE_SECRETE=$(openssl rand -hex 32)"
+            echo "CLE_SERVEUR=$(openssl rand -hex 32)"
+            echo "MONGO_UTILISATEUR=ci"
+            echo "MONGO_MOT_DE_PASSE=$(openssl rand -hex 24)"
+            echo "MONGO_EXPRESS_MOT_DE_PASSE=$(openssl rand -hex 24)"
+          } > .env
+          printf 'MONGO_BASE=videotek_preprod\nTMDB_CLE=\n' > ../rt0705-videotek-api/.env
+
+      - name: Lancer mongo, api et serveur
+        run: docker compose up -d --build --wait mongo api serveur
+
+      - name: Charger la préproduction
+        run: docker compose exec -T api python charger_donnees.py
+
+      - name: Scénario curl sur l'API
+        run: bash ../rt0705-videotek-api/tests/tests_curl.sh
+
+      - name: Parcours de bout en bout sur le site
+        run: |
+          docker compose exec -T api python charger_donnees.py
+          docker compose exec -T serveur python tests/e2e.py http://localhost:5000
+
+      - name: Journaux des conteneurs (en cas d'échec)
+        if: failure()
+        run: docker compose logs --no-color
