@@ -28,6 +28,10 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_MOT_DE_PASSE}
     volumes:
       - mongo:/data/db        # les données survivent aux redémarrages
+    ulimits:                  # MongoDB ouvre un fichier par collection et par
+      nofile:                 # index : limite recommandée (1024 par défaut)
+        soft: 64000
+        hard: 64000
     networks:
       - videotheque_net       # aucun port publié : joignable par l'API seulement
     healthcheck:
