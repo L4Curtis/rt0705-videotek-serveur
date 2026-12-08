@@ -1,5 +1,7 @@
 # rt0705-videotek-serveur — tiers présentation de la vidéothèque
 
+[![Tests](https://github.com/L4Curtis/rt0705-videotek-serveur/actions/workflows/tests.yml/badge.svg)](https://github.com/L4Curtis/rt0705-videotek-serveur/actions/workflows/tests.yml)
+
 Site web Flask + Jinja du TP **RT0705 « Gestion d'une vidéothèque »**. C'est le
 **tiers présentation** d'une application web 3 tiers : il génère les pages
 HTML, traite les formulaires, gère la session et le rôle de l'utilisateur, et
@@ -177,6 +179,12 @@ Demandées par le sujet pour valider l'image Flask avant le développement
 
 ## Tests
 
+**Intégration continue** : à chaque push, GitHub Actions
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) construit l'image
+commune et lance les tests du serveur, puis clone l'API à côté, démarre
+l'application avec le `docker-compose.yml` global, charge la préproduction et
+joue le scénario curl et le parcours de bout en bout.
+
 ```bash
 # tests unitaires du serveur (API simulée)
 docker compose exec serveur python -m pytest -v
@@ -213,5 +221,6 @@ rt0705-videotek-serveur/
 ├── docker-compose.yml   création coordonnée des conteneurs api + serveur
 ├── .env.example
 ├── requirements.txt
+├── .github/workflows/tests.yml   intégration continue (GitHub Actions)
 └── AGENTS.md            consignes pour faire évoluer le projet
 ```
