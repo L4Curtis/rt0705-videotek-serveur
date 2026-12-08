@@ -1,0 +1,105 @@
+# Création coordonnée des conteneurs de la vidéothèque.
+#
+# Les deux repos doivent être clonés côte à côte :
+#   videothek/
+#   ├── rt0705-videotek-api/       (tiers données : API REST + MongoDB)
+#   └── rt0705-videotek-serveur/   (tiers présentation) ← lancer docker compose ici
+#
+#   cp ../rt0705-videotek-api/.env.example ../rt0705-videotek-api/.env   # MONGO_BASE, TMDB_CLE
+#   cp .env.example .env                                                 # secrets communs
+#   docker compose up -d --build
+#   docker compose exec api python charger_donnees.py                    # préproduction
+#
+# Site : http://<VM>:5000   ·   API (tests uniquement) : http://<VM>:5001/api
+# mongo-express : http://localhost:8081 (sur la VM seulement)
+name: videotek
+
+x-mongo-identifiants: &mongo-identifiants
+  MONGO_HOTE: mongo
+  MONGO_UTILISATEUR: ${MONGO_UTILISATEUR:?à définir dans .env}
+  MONGO_MOT_DE_PASSE: ${MONGO_MOT_DE_PASSE:?à définir dans .env}
+
+services:
+  mongo:                      # base de données (documents JSON stockés en BSON)
+    image: mongo:8.0
+    command: ["--wiredTigerCacheSizeGB", "0.25"]   # petite VM : cache limité
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_UTILISATEUR}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_MOT_DE_PASSE}
+    volumes:
+      - mongo:/data/db        # les données survivent aux redémarrages
+    networks:
+      - videotheque_net       # aucun port publié : joignable par l'API seulement
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  api:                        # tiers données
+    image: videotek-flask:2.0 # image commune, construite une seule fois par le service serveur
+    pull_policy: never        # elle n'existe pas sur Docker Hub : jamais téléchargée
+    env_file: ../rt0705-videotek-api/.env    # MONGO_BASE, TMDB_CLE
+    environment:
+      <<: *mongo-identifiants
+      CLE_SERVEUR: ${CLE_SERVEUR:?à définir dans .env}
+    ports:
+      - "5001:5000"           # publié pour les tests (curl, Postman, script)
+    volumes:
+      - ../rt0705-videotek-api:/app  # code de l'API, partagé avec l'hôte
+    networks:
+      - videotheque_net
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  serveur:                    # tiers présentation
+    build: .                  # construit l'image commune (Dockerfile de ce repo)
+    image: videotek-flask:2.0
+    environment:
+      API_URL: http://api:5000/api    # nom « api » résolu par le DNS de Docker
+      CLE_SECRETE: ${CLE_SECRETE:?à définir dans .env}
+      CLE_SERVEUR: ${CLE_SERVEUR}
+    ports:
+      - "5000:5000"
+    volumes:
+      - .:/app                # code du serveur web, partagé avec l'hôte
+    networks:
+      - videotheque_net
+    depends_on:
+      api:
+        condition: service_healthy    # le serveur démarre après l'API
+    restart: unless-stopped
+
+  mongo-express:              # interface web d'administration de MongoDB
+    image: mongo-express:1.0.2
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_UTILISATEUR}:${MONGO_MOT_DE_PASSE}@mongo:27017/
+      ME_CONFIG_BASICAUTH: "true"
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_UTILISATEUR:-admin}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_MOT_DE_PASSE:?à définir dans .env}
+    ports:
+      - "127.0.0.1:8081:8081" # sur la VM seulement (tunnel SSH depuis un poste)
+    networks:
+      - videotheque_net
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  videotheque_net:
+    name: videotheque_net
+    driver: bridge
+
+volumes:
+  mongo:
+    name: videotek_mongo
